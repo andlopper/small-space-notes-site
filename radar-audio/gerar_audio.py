@@ -4,6 +4,7 @@ import hashlib
 import re
 import subprocess
 import tempfile
+import sys
 from pathlib import Path
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -13,8 +14,7 @@ import imageio_ffmpeg
 from mutagen.mp3 import MP3
 
 VOICE = "pt-BR-ThalitaMultilingualNeural"
-DIA = datetime.now(ZoneInfo("America/Sao_Paulo")).date().isoformat()
-INPUT = Path(f"radar-audio/roteiro-{DIA}.txt")
+INPUT = Path("radar-audio/roteiro-atual.txt")
 OUTPUT = Path("radar-audio/output/Radar_Diario.mp3")
 
 def split_chunks(text, limit=950):
@@ -41,11 +41,11 @@ async def generate_one(index, text, folder, total, semaphore):
     async with semaphore:
         if path.exists() and path.stat().st_size>1000:
             return path
-        for attempt in range(1,7):
+        for attempt in range(1,5):
             try:
                 path.unlink(missing_ok=True)
                 await asyncio.wait_for(
-                    edge_tts.Communicate(text,voice=VOICE,rate="+10%",pitch="+0Hz").save(str(path)),
+                    edge_tts.Communicate(text,voice=VOICE,rate="+0%",pitch="+0Hz").save(str(path)),
                     timeout=95
                 )
                 if path.stat().st_size<=1000:
@@ -53,9 +53,9 @@ async def generate_one(index, text, folder, total, semaphore):
                 print(f"TTS {index+1}/{total}: {path.stat().st_size} bytes",flush=True)
                 return path
             except Exception as exc:
-                print(f"TTS {index+1}/{total}, tentativa {attempt}/6: {type(exc).__name__}: {str(exc)[:160]}",flush=True)
+                print(f"TTS {index+1}/{total}, tentativa {attempt}/4: {type(exc).__name__}: {str(exc)[:160]}",flush=True)
                 path.unlink(missing_ok=True)
-                if attempt==6:
+                if attempt==4:
                     raise
                 await asyncio.sleep(min(60,attempt*attempt*5))
 
@@ -63,7 +63,7 @@ async def synthesize(text,folder):
     items=split_chunks(text)
     if len(items)<10:
         raise ValueError("Roteiro invalido: poucos trechos")
-    semaphore=asyncio.Semaphore(2)
+    semaphore=asyncio.Semaphore(3)
     tasks=[generate_one(i,item,folder,len(items),semaphore) for i,item in enumerate(items)]
     paths=await asyncio.gather(*tasks)
     manifest=folder/"concat.txt"
@@ -98,10 +98,39 @@ def adjust_duration(path):
         raise ValueError(f"MP3 fora das especificacoes: {final:.1f}s, {path.stat().st_size} bytes")
     print(f"MP3 PRONTO: {path.stat().st_size} bytes; {final:.1f} segundos",flush=True)
 
-if __name__=="__main__":
-    text=INPUT.read_text(encoding="utf-8").strip()
-    if len(text)<14000 or len(text.split())<2100:
-        raise ValueError("Narracao abaixo do minimo editorial")
-    with tempfile.TemporaryDirectory() as temp:
-        path=asyncio.run(synthesize(text,Path(temp)))
-        adjust_duration(path)
+TITULOS = [
+    "BRASIL E MUNDO", "POLÍTICA", "ECONOMIA E INVESTIMENTOS",
+    "TECNOLOGIA E INTELIGÊNCIA ARTIFICIAL", "MERCADO DE TECNOLOGIA E EMPREGOS",
+    "PELOTAS E REGIÃO SUL DO RS", "CIÊNCIA E SAÚDE", "PREVISÃO DO TEMPO EM PELOTAS",
+    "ENTRETENIMENTO E CULTURA", "ESPORTES", "AGENDA", "CURIOSIDADE",
+]
+
+async def smoke():
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    await asyncio.wait_for(
+        edge_tts.Communicate(
+            "Radar Diário. Teste técnico da voz Thalita com processamento gratuito no GitHub.",
+            voice=VOICE, rate="+0%", pitch="+0Hz"
+        ).save(str(OUTPUT)), timeout=90)
+    if OUTPUT.stat().st_size < 1000:
+        raise ValueError("Teste de voz gerou audio vazio")
+    print(f"SMOKE_OK: {OUTPUT.stat().st_size} bytes", flush=True)
+
+if __name__ == "__main__":
+    if "--smoke" in sys.argv:
+        asyncio.run(smoke())
+    else:
+        raw = INPUT.read_text(encoding="utf-8").strip()
+        first, sep, text = raw.partition("\n")
+        if not sep or not re.fullmatch(r"DATA_DA_EDICAO=20\d{2}-\d{2}-\d{2}", first.strip()):
+            raise ValueError("Data da edicao ausente em roteiro-atual.txt")
+        text = text.strip()
+        found = [line.strip() for line in text.splitlines() if line.strip() in TITULOS]
+        if found != TITULOS:
+            raise ValueError("12 titulos falados ausentes ou fora de ordem")
+        if not 14000 <= len(text) <= 24000 or len(text.split()) < 2100:
+            raise ValueError(f"Narracao fora do minimo: {len(text)} caracteres, {len(text.split())} palavras")
+        print(f"ROTEIRO VALIDADO: {first}, {len(text)} caracteres, {len(text.split())} palavras",flush=True)
+        with tempfile.TemporaryDirectory() as temp:
+            path = asyncio.run(synthesize(text, Path(temp)))
+            adjust_duration(path)
