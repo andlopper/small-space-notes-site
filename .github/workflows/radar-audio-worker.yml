@@ -1,0 +1,43 @@
+name: Radar Diario - Thalita (somente um audio por edicao)
+
+on:
+  push:
+    branches: [radar-audio-worker]
+    paths:
+      - 'radar-audio/roteiro-atual.txt'
+      - 'radar-audio/saude.txt'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: radar-diario-thalita-public
+  cancel-in-progress: false
+
+jobs:
+  criar-audio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Bibliotecas gratuitas
+        run: python -m pip install --disable-pip-version-check -q 'edge-tts==7.3.1' 'imageio-ffmpeg==0.6.0' 'mutagen==1.47.0'
+      - name: Gerar e validar MP3 com Thalita
+        env:
+          RADAR_SMOKE: ${{ contains(github.event.head_commit.message, '[RADAR-HEALTHCHECK]') }}
+        run: |
+          if [ "$RADAR_SMOKE" = "true" ]; then
+            python -u radar-audio/gerar_audio.py --smoke
+          else
+            python -u radar-audio/gerar_audio.py
+          fi
+      - name: Arquivar MP3 temporariamente
+        uses: actions/upload-artifact@v4
+        with:
+          name: Radar_Diario_${{ github.run_number }}
+          path: radar-audio/output/Radar_Diario.mp3
+          retention-days: 1
+          if-no-files-found: error
