@@ -1,0 +1,1 @@
+Teste automatico do novo fluxo completo, sem Gmail no runner publico, 2026-12-06
