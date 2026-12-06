@@ -1,0 +1,111 @@
+name: Radar Diario - gerar jornal e audio gratis
+
+on:
+  schedule:
+    - cron: '11 8 * * *'   # 05h11 de Brasilia, com antecedencia para o email
+    - cron: '15 9 * * *'   # contingencia 06h15; ignora se ja ha edicao pronta
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.radar-prod/test-trigger.txt'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: radar-diario-producao-publica
+  cancel-in-progress: false
+
+jobs:
+  produzir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    steps:
+      - name: Carregar somente o codigo do worker publico
+        uses: actions/checkout@v4
+        with:
+          ref: radar-audio-worker
+      - name: Preparar data e evitar reprocessamento
+        id: edicao
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          DIA=$(TZ=America/Sao_Paulo date +%F)
+          echo "DIA=$DIA" >> "$GITHUB_ENV"
+          if gh release view "radar-$DIA" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "EXISTS=true" >> "$GITHUB_OUTPUT"
+            echo "JA_PUBLICADO=$DIA"
+          else
+            echo "EXISTS=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Python 3.12
+        if: steps.edicao.outputs.EXISTS != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validar sintaxe e instalar dependencias do MP3
+        if: steps.edicao.outputs.EXISTS != 'true'
+        run: |
+          python -m py_compile radar-auto/coletar.py radar-auto/escrever.py radar-audio/gerar_audio.py
+          python -m pip install --disable-pip-version-check -q 'edge-tts==7.3.1' 'imageio-ffmpeg==0.6.0' 'mutagen==1.47.0'
+      - name: Coletar noticias verificaveis e clima de Pelotas
+        if: steps.edicao.outputs.EXISTS != 'true'
+        run: python -u radar-auto/coletar.py
+      - name: Reutilizar modelo aberto de 1.5B
+        if: steps.edicao.outputs.EXISTS != 'true'
+        uses: actions/cache@v4
+        with:
+          path: /tmp/radar-model.gguf
+          key: radar-qwen2-5-1-5b-q4km-v1
+      - name: Baixar modelo livre (sem chave de IA)
+        if: steps.edicao.outputs.EXISTS != 'true'
+        run: |
+          if [ ! -s /tmp/radar-model.gguf ]; then
+            curl -fL --retry 4 --retry-delay 5 -o /tmp/radar-model.gguf               https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf
+          fi
+          test "$(stat -c%s /tmp/radar-model.gguf)" -gt 900000000
+      - name: Iniciar modelo local em container
+        if: steps.edicao.outputs.EXISTS != 'true'
+        run: |
+          docker pull ghcr.io/ggml-org/llama.cpp:server
+          docker run --rm -d --name radar-llm --network host             -v /tmp/radar-model.gguf:/model.gguf:ro             ghcr.io/ggml-org/llama.cpp:server             -m /model.gguf --host 127.0.0.1 --port 8080 -c 4096 -t 4 -np 1
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then
+              echo "MODELO_LOCAL_PRONTO"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs radar-llm --tail 70
+          exit 1
+      - name: Escrever e auditar jornal com fontes coletadas
+        if: steps.edicao.outputs.EXISTS != 'true'
+        run: |
+          python -u radar-auto/escrever.py
+          python - <<'PY'
+          import json,os
+          meta=json.load(open('radar-auto/output/metadata.json'))
+          if not meta['complete']:
+              with open(os.environ['GITHUB_ENV'],'a') as f: print("RADAR_AUTO_BRIEF=1",file=f)
+          print("AUDITORIA",meta)
+          PY
+      - name: Narrar com voz Thalita (edge-tts)
+        if: steps.edicao.outputs.EXISTS != 'true'
+        run: python -u radar-audio/gerar_audio.py
+      - name: Publicar arquivos verificaveis em release publico
+        if: steps.edicao.outputs.EXISTS != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          DIA="$DIA"
+          test -s "radar-auto/output/Jornal_$DIA.txt"
+          test -s radar-audio/output/Radar_Diario.mp3
+          cp radar-audio/output/Radar_Diario.mp3 "radar-auto/output/Radar_Diario_$DIA.mp3"
+          gh release create "radar-$DIA"             "radar-auto/output/Jornal_$DIA.txt"             "radar-auto/output/Radar_Diario_$DIA.mp3"             radar-auto/output/metadata.json             --repo "$GITHUB_REPOSITORY" --target radar-audio-worker             --title "Radar Diario $DIA"             --notes "Jornal e MP3 montados automaticamente a partir de feeds publicados e modelo local aberto; arquivo disponivel para entrega privada por Gmail."             --latest=false
+          gh release view "radar-$DIA" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
+      - name: Diagnostico em caso de falha
+        if: failure()
+        run: |
+          docker logs radar-llm --tail 80 || true
+          echo "Roteiro nao enviado. A entrega depende de release completo."
