@@ -1,0 +1,25 @@
+name: Radar Diario - diagnostico de credenciais (sem envio)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'radar-probe/trigger.txt'
+permissions:
+  contents: read
+jobs:
+  credenciais:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Conferir somente presenca de secrets, NUNCA seus valores
+        env:
+          RADAR_GMAIL: ${{ secrets.RADAR_GMAIL }}
+          RADAR_GMAIL_APP_PASSWORD: ${{ secrets.RADAR_GMAIL_APP_PASSWORD }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          python - <<'PY'
+          import os
+          for key in ("RADAR_GMAIL","RADAR_GMAIL_APP_PASSWORD","OPENROUTER_API_KEY"):
+              print(f"SECRET_{key}={'PRESENTE' if bool(os.getenv(key)) else 'AUSENTE'}")
+          PY
