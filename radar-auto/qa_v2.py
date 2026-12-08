@@ -26,6 +26,11 @@ def direct_url(url):
         return False
 def numeric(s):
     return set(re.findall(r"(?<!\w)\d+(?:[.,]\d+)*(?!\w)",s))
+def approved_verdict(verdict):
+    # Aceita só um veredito afirmativo isolado, inclusive formatação Markdown.
+    # Nunca aceita a palavra APROVADO dentro de REPROVADO ou de uma justificativa.
+    return bool(re.fullmatch(r"\s*(?:[-*]\s+)?(?:\*\*|__)?APROVADO(?:\*\*|__)?[.!]?\s*", verdict, re.IGNORECASE))
+
 def paragraph_errors(summary,source=None):
     e=[]
     if meta(summary): e.append("metalinguagem da IA")
@@ -68,6 +73,10 @@ def edition_errors(written,spoken):
     return errors
 
 def regression():
+    for verdict in ("APROVADO"," APROVADO. ","- APROVADO","**APROVADO**","- **APROVADO**"):
+        assert approved_verdict(verdict), verdict
+    for verdict in ("REPROVADO: erro", "Não APROVADO", "REPROVADO. APROVADO", "APROVADO, exceto por um erro", ""):
+        assert not approved_verdict(verdict), verdict
     bad="Aqui está uma narração contínua com aproximadamente 195 palavras. "
     bad+=("O estudo também descobriu que a mulher africana tem uma proteína chamada CD4 que é 100 vezes mais expressiva. ")*5
     assert "metalinguagem da IA" in paragraph_errors(bad)
