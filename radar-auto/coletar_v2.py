@@ -1,0 +1,205 @@
+"""Coleta matérias completas, com data, URL original e fonte editorial identificada."""
+import concurrent.futures as cf
+import datetime as dt
+import json
+import re
+import time
+from pathlib import Path
+from urllib.parse import urljoin,urlsplit
+from zoneinfo import ZoneInfo
+
+import feedparser
+import requests
+import trafilatura
+from bs4 import BeautifulSoup
+from qa_v2 import TITLES,norm,tokens,direct_url
+from coletar import weather
+
+TZ=ZoneInfo("America/Sao_Paulo")
+NOW=dt.datetime.now(TZ)
+DAY=NOW.date()
+ROOT=Path("radar-auto/output")
+ROOT.mkdir(parents=True,exist_ok=True)
+UA={"User-Agent":"RadarDiario/2.0 (+leitura pessoal de fontes jornalisticas publicas)"}
+EBC="https://agenciabrasil.ebc.com.br"
+LOCAL=[
+ ("Prefeitura de Pelotas","https://www.pelotas.rs.gov.br/listar-noticias",r"/noticia/[^/]+"),
+ ("A Hora do Sul","https://ahoradosul.com.br/",r"/conteudos/\d{4}/\d{2}/\d{2}/"),
+ ("UFPel","https://ccs2.ufpel.edu.br/wp/",r"/wp/\d{4}/\d{2}/\d{2}/"),
+ ("Arte-se","https://portalarte-se.com/",r"/[a-z0-9-]{15,}/?$"),
+]
+FEEDS=[
+ ("Agência Brasil",EBC+"/feed/ultimasnoticias/feed.xml"),
+ ("Agência Brasil",EBC+"/rss/ultimasnoticias/feed.xml"),
+ ("Agência Brasil",EBC+"/rss/internacional/feed.xml"),
+ ("Agência Brasil",EBC+"/rss/politica/feed.xml"),
+ ("Agência Brasil",EBC+"/rss/economia/feed.xml"),
+ ("Agência Brasil",EBC+"/rss/esportes/feed.xml"),
+ ("Agência Brasil",EBC+"/rss/saude/feed.xml"),
+ ("Agência Brasil",EBC+"/rss/cultura/feed.xml"),
+ ("G1","https://g1.globo.com/rss/g1/"),
+ ("G1","https://g1.globo.com/rss/g1/mundo/"),
+ ("G1","https://g1.globo.com/rss/g1/politica/"),
+ ("G1","https://g1.globo.com/rss/g1/economia/"),
+ ("G1","https://g1.globo.com/rss/g1/ciencia-e-saude/"),
+ ("Olhar Digital","https://olhardigital.com.br/feed/"),
+ ("Canaltech","https://canaltech.com.br/rss/"),
+ ("Tecnoblog","https://tecnoblog.net/feed/"),
+ ("A Hora do Sul","https://ahoradosul.com.br/feed/"),
+ ("UFPel","https://ccs2.ufpel.edu.br/wp/feed/"),
+ ("Arte-se","https://portalarte-se.com/feed/"),
+ ("ge","https://ge.globo.com/rss/ge/"),
+ ("ge","https://ge.globo.com/rss/ge/futebol/times/internacional/"),
+]
+# As editorias usam termos de pauta, nao nomes genericos de empresas/empregos.
+RULES=[
+ (3,("internacional","mundo","gaza","ucrania","estados unidos","uniao europeia","onu","eleicao","brasil"),("agenciabrasil","g1.globo")),
+ (3,("governo","congresso","senado","camara","stf","lula","ministro","eleicoes","politica"),("agenciabrasil","g1.globo")),
+ (3,("inflacao","juros","dolar","bolsa","economia","ibge","banco central","investimentos","mercado","pib","credito"),("agenciabrasil","g1.globo")),
+ (4,("inteligencia artificial","chatgpt","openai","anthropic","google","microsoft","software","ciberseguranca","tecnologia"," ia "),("olhardigital","canaltech","tecnoblog")),
+ (2,("mercado de trabalho","empregos","profissionais","demissoes","contratacoes","desenvolvedores","qualificacao","trabalho","carreira","programacao"),("olhardigital","canaltech","tecnoblog","agenciabrasil","g1.globo")),
+ (3,("pelotas","laranjal","ufpel","rio grande","cangucu","sao lourenco do sul","capao do leao","arroio grande"),("pelotas.","ahoradosul","ufpel")),
+ (3,("saude","ciencia","pesquisa","estudo","vacina","anvisa","sus","doenca","cientistas","medicina"),("agenciabrasil","g1.globo","olhardigital","canaltech","ufpel")),
+ (0,(),()),
+ (2,("cultura","cinema","musica","teatro","espetaculo","exposicao","festival","show","concerto","literatura","recital"),("portalarte-se","pelotas.","ahoradosul","agenciabrasil","g1.globo")),
+ (3,("internacional","colorado","inter","futebol","volei","esporte","campeonato","tenis","copa"),("ge.globo","agenciabrasil","ahoradosul")),
+ (2,("inscricoes","prazo","edital","selecao","servico","atendimento","matricula","concurso","vacinacao","cadastro"),("pelotas.","ahoradosul","ufpel")),
+ (1,("astronomia","espaco","planeta","descoberta","historia","arqueologia","cientistas","pesquisa","natureza","museu"),("olhardigital","canaltech","agenciabrasil","g1.globo")),
+]
+# Fontes diretas primeiro. Não coletar redes sociais, comentários ou posts patrocinados.
+def fetch(url,limit=4000000):
+    r=requests.get(url,headers=UA,timeout=(7,15),stream=True)
+    r.raise_for_status()
+    data=bytearray()
+    for chunk in r.iter_content(65536):
+        data.extend(chunk)
+        if len(data)>limit: raise ValueError("pagina muito grande")
+    return bytes(data),r.url
+
+def host(url):
+    return (urlsplit(url).hostname or "").lower()
+
+def date_ok(day):
+    try: return 0<=(DAY-dt.date.fromisoformat(str(day)[:10])).days<=2
+    except (TypeError,ValueError): return False
+
+def feed_candidates(spec):
+    name,url=spec
+    try:
+        raw,_=fetch(url)
+        d=feedparser.parse(raw)
+        out=[]
+        for e in d.entries[:45]:
+            u=e.get("link","")
+            title=e.get("title","")
+            date=e.get("published_parsed") or e.get("updated_parsed")
+            stamp=dt.datetime(*date[:6],tzinfo=dt.timezone.utc).astimezone(TZ).date().isoformat() if date else None
+            if stamp and not date_ok(stamp): continue
+            if direct_url(u) and title:
+                out.append(dict(url=u,title=title,publisher=name,feed_date=stamp))
+        print("FEED",name,url,len(out),flush=True)
+        return out
+    except Exception as e:
+        print("FEED_FALHA",url,type(e).__name__,str(e)[:100],flush=True)
+        return []
+
+def page_candidates(spec):
+    name,url,pattern=spec
+    try:
+        data,_=fetch(url)
+        doc=BeautifulSoup(data,"html.parser")
+        out=[]
+        used=set()
+        for a in doc.find_all("a",href=True):
+            u=urljoin(url,a["href"]).split("#")[0].split("?")[0]
+            title=" ".join(a.stripped_strings).strip()
+            if host(u)!=host(url) or not re.search(pattern,urlsplit(u).path) or len(title)<20 or u in used: continue
+            used.add(u)
+            out.append(dict(url=u,title=title,publisher=name,feed_date=None))
+            if len(out)>=45:break
+        print("PAGINA",name,len(out),flush=True)
+        return out
+    except Exception as e:
+        print("PAGINA_FALHA",name,type(e).__name__,str(e)[:100],flush=True)
+        return []
+
+def extract(c):
+    try:
+        raw,url=fetch(c["url"])
+        if not direct_url(url):return None
+        # O redirecionamento deve permanecer no mesmo dominio editorial.
+        a=host(c["url"]).removeprefix("www.")
+        b=host(url).removeprefix("www.")
+        if a!=b and not (a.endswith("."+b) or b.endswith("."+a)):return None
+        doc=trafilatura.bare_extraction(raw,url=url,with_metadata=True,include_comments=False,include_tables=False,favor_precision=True)
+        if doc is None: return None
+        d=doc.date or c["feed_date"]
+        if not date_ok(d):return None
+        body=(doc.text or "").strip()
+        title=(doc.title or c["title"]).strip()
+        if len(body.split())<110 or len(title)<15:return None
+        if re.search(r"\b(publi ?editorial|conteudo patrocinado|oferecimento|publicidade paga|opiniao:)\b",norm(title)):return None
+        # Datas de publicação comprovadas e corpo efetivo da reportagem, nunca apenas manchete.
+        return dict(url=url.split("#")[0],titulo=title,veiculo=c["publisher"],publicado=str(d)[:10],texto=body[:11000])
+    except Exception as e:
+        return None
+
+def score(c,idx):
+    count,terms,hosts=RULES[idx]
+    h=host(c["url"]); t=" "+norm(c["title"])+" "
+    if not count or not any(x in h for x in hosts):return -1
+    hits=sum(1 for x in terms if x in t)
+    if idx in (5,10) and not any(x in h for x in ("pelotas.","ahoradosul","ufpel")):return -1
+    if idx==4 and not any(x in t for x in ("tecnologia"," ti ","software","programacao","desenvolved","inteligencia artificial","empresa de tecnologia","digital","ciberseguranca")):return -1
+    if idx==4 and re.search(r"\b(vagas|oportunidades) (de emprego )?em\b",t) and "tecnologia" not in t:return -1
+    if idx==8 and "sertanejo" in t:return -1
+    if idx==9 and re.search(r"\binter\b|internacional|colorado",t):return 40+hits
+    if idx==8 and any(x in h for x in ("portalarte-se","pelotas.","ahoradosul")):return 20+hits if hits else -1
+    return hits*4 if hits else -1
+
+def duplicate(a,b):
+    if a["url"]==b["url"]:return True
+    x,y=set(tokens(a["titulo"])),set(tokens(b["titulo"]))
+    # Comparacao global, inclusive entre editorias.
+    return bool(x and y and len(x&y)/min(len(x),len(y))>=.76)
+
+def main():
+    candidates=[]
+    with cf.ThreadPoolExecutor(max_workers=8) as pool:
+        for r in pool.map(feed_candidates,FEEDS):candidates.extend(r)
+        for r in pool.map(page_candidates,LOCAL):candidates.extend(r)
+    unique={c["url"]:c for c in candidates}
+    candidates=list(unique.values())
+    ranked={}
+    chosen=[]
+    used=[]
+    # Priorizar editorias específicas antes das genéricas, impedindo repetição.
+    for idx in (5,10,8,4,3,9,6,11,2,1,0):
+        ranked[idx]=sorted((c for c in candidates if score(c,idx)>=0),key=lambda c:score(c,idx),reverse=True)[:35]
+    urls={c["url"]:c for items in ranked.values() for c in items}
+    print("CANDIDATOS",len(candidates),"PAGINAS_A_LER",len(urls),flush=True)
+    with cf.ThreadPoolExecutor(max_workers=8) as pool:
+        extracted={c["url"]:a for c,a in zip(urls.values(),pool.map(extract,urls.values())) if a}
+    sections={}
+    for idx in (5,10,8,4,3,9,6,11,2,1,0):
+        need=RULES[idx][0]
+        actual=[]
+        for c in ranked[idx]:
+            a=extracted.get(c["url"])
+            if not a or any(duplicate(a,b) for b in used):continue
+            if idx in (5,10) and not any(t in norm(a["titulo"]+" "+a["texto"][:2000]) for t in RULES[5][1]):continue
+            actual.append(a);used.append(a)
+            if len(actual)>=need+2:break
+        sections[idx]={"titulo":TITLES[idx],"quantidade":need,"noticias":actual}
+        print("EDITORIA",TITLES[idx],"CANDIDATOS_VERIFICADOS",len(actual),"MINIMO",need,flush=True)
+    sections[7]={"titulo":TITLES[7],"quantidade":0,"noticias":[]}
+    forecast=weather()
+    if len(forecast)!=2 or [x["data"] for x in forecast]!=[DAY.isoformat(),(DAY+dt.timedelta(days=1)).isoformat()]:
+        raise RuntimeError("Previsao sem as duas datas corretas")
+    data={"dia":DAY.isoformat(),"secoes":[sections[i] for i in range(12)],"previsao":forecast}
+    (ROOT/"fontes.json").write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+    shortage=[s["titulo"] for s in data["secoes"] if len(s["noticias"])<s["quantidade"]]
+    if shortage: raise RuntimeError("Fontes completas insuficientes: "+", ".join(shortage))
+    print("FONTES_V2_OK",sum(len(s["noticias"]) for s in data["secoes"]),flush=True)
+
+if __name__=="__main__":main()
