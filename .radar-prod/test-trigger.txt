@@ -1,2 +1,1 @@
-data=2026-12-07
-origem=teste-agendado-chatgpt
+2026-12-08 08:17:04 UTC — disparo automatico Radar
