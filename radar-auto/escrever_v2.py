@@ -56,7 +56,7 @@ def article(a,heading):
         prompt=(
           f"Data da edição: {DAY}. Editoria: {heading}.\n"
           f"Material factual:\n{source(a)}\n\n"
-          "Redija um parágrafo jornalístico de 78 a 90 palavras (não menos de 72 nem mais de 100), "
+          "Redija um parágrafo jornalístico de 78 a 86 palavras (não menos de 72 nem mais de 87), "
           "informando o fato principal e detalhes relevantes que constam da matéria, de maneira "
           "original e sem atribuições vagas. Identifique o veículo ou a instituição quando relevante. "
           "Se for notícia sobre agenda, só anuncie eventos futuros com data expressa na fonte; "
@@ -69,7 +69,7 @@ def article(a,heading):
         try:
             out=ask(SYSTEM,prompt,320).strip()
             issues=paragraph_errors(out,source(a))
-            if not 72<=len(out.split())<=100: issues.append("paragrafo fora de 72–100 palavras")
+            if not 72<=len(out.split())<=87: issues.append("paragrafo fora de 72–87 palavras")
             if "\n\n" in out:issues.append("mais de um paragrafo")
             if issues:
                 failure="; ".join(issues)
