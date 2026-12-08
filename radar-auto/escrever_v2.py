@@ -56,21 +56,24 @@ def article(a,heading):
         prompt=(
           f"Data da edição: {DAY}. Editoria: {heading}.\n"
           f"Material factual:\n{source(a)}\n\n"
-          "Redija um parágrafo jornalístico de 78 a 86 palavras (não menos de 72 nem mais de 87), "
+          "Redija uma notícia concisa, idealmente de 90 a 115 palavras, "
           "informando o fato principal e detalhes relevantes que constam da matéria, de maneira "
           "original e sem atribuições vagas. Identifique o veículo ou a instituição quando relevante. "
           "Se for notícia sobre agenda, só anuncie eventos futuros com data expressa na fonte; "
           "não chame uma notícia anterior de acontecimento de hoje. Para esportes, distinga pré e pós-jogo. "
           "Não use o título como única informação. Use os detalhes do corpo da notícia. "
           "Evite reproduzir citações diretas. Não acrescente contexto factual que não esteja no material. "
-          "Escreva exclusivamente o parágrafo, sem qualquer introdução do tipo 'aqui está'."
+          "Escreva exclusivamente a notícia, em um ou dois parágrafos, sem qualquer introdução do tipo 'aqui está'."
           + (f"\nReescreva corrigindo esta reprovação da tentativa anterior: {failure[:240]}" if failure else "")
         )
         try:
-            out=ask(SYSTEM,prompt,320).strip()
+            out=ask(SYSTEM,prompt,500).strip()
+            out=re.sub(r"\s*\n\s*", " ", out).strip()
+            # A faixa de palavras por pauta e apenas uma protecao contra fragmentos ou prolixidade.
+            # A contagem obrigatoria e feita na edicao inteira.
+            print("TAMANHO_ITEM",heading,len(out.split()),len(out),flush=True)
             issues=paragraph_errors(out,source(a))
-            if not 72<=len(out.split())<=87: issues.append("paragrafo fora de 72–87 palavras")
-            if "\n\n" in out:issues.append("mais de um paragrafo")
+            if not 40<=len(out.split())<=220: issues.append("noticia demasiado curta ou longa: "+str(len(out.split())))
             if issues:
                 failure="; ".join(issues)
                 print("REPROVADO_REGRAS",heading,a["titulo"][:100],failure,flush=True)
@@ -93,32 +96,87 @@ def forecast():
         parts.append(f"{label}, {dt.date.fromisoformat(r['data']).strftime('%d/%m')}, a previsão para Pelotas indica mínima de {r['min']} graus e máxima de {r['max']} graus, com {r['ceu']} e probabilidade máxima de precipitação de {r['chuva']} por cento.")
     return " ".join(parts)+" Os valores são estimativas da previsão meteorológica e podem mudar durante o dia."
 
+def distinct(a,other):
+    if a["url"]==other["url"]:return False
+    from qa_v2 import tokens
+    x,y=set(tokens(a["titulo"])),set(tokens(other["titulo"]))
+    return not (x and y and len(x&y)/min(len(x),len(y))>=.76)
+
+def compact(text, a, heading, target):
+    """Corta apenas sentenças completas e revisa novamente qualquer texto alterado."""
+    if len(text.split())<=target:return text
+    ss=re.split(r"(?<=[.!?])\s+",text)
+    result=[]
+    for s in ss:
+        if len((" ".join(result+[s])).split())>target:break
+        result.append(s)
+    shorter=" ".join(result).strip()
+    if len(shorter.split())<45:return text
+    if paragraph_errors(shorter,source(a)):return text
+    try:
+        ok,verdict=review(shorter,a,heading)
+        if ok:return shorter
+    except Exception:pass
+    return text
+
 def main():
-    spoken_sections=[]; written_sections=[]; audit=[]
     if [x["titulo"] for x in DATA["secoes"]]!=TITLES:raise RuntimeError("Seções inválidas")
-    for i,section in enumerate(DATA["secoes"],1):
-        title=section["titulo"]
-        paras=[]; written=[]
-        if i==8:
-            p=forecast()
-            paras.append(p);written.append(p+"\nFonte: Open-Meteo — https://open-meteo.com/")
-        else:
-            need=section["quantidade"]
-            for a in section["noticias"]:
-                p=article(a,title)
-                if p is None:continue
-                paras.append(p)
-                written.append(p+"\nFonte: "+a["veiculo"]+" — "+a["url"])
-                audit.append({"editoria":title,"titulo":a["titulo"],"url":a["url"],"data":a["publicado"],"palavras":len(p.split()),"revisado":True})
-                print("APROVADO_ITEM",title,a["titulo"][:100],len(p.split()),flush=True)
-                if len(paras)==need:break
-            if len(paras)<need:raise RuntimeError(f"Editor ia {title} reprovada: {len(paras)}/{need} noticias aprovadas")
-        spoken_sections.append(title+"\n"+"\n\n".join(paras))
-        written_sections.append(f"{i}. {title}\n\n"+"\n\n".join(written))
-    spoken="\n\n".join(spoken_sections)
-    written=f"RADAR DIÁRIO — {DAY}\nPelotas, Rio Grande do Sul\n\n"+"\n\n".join(written_sections)
+    sections=[[] for _ in TITLES]
+    taken=[]; tried=set()
+    weather=forecast()
+    def add_next(i):
+        sec=DATA["secoes"][i];title=sec["titulo"]
+        for a in sec["noticias"]:
+            key=(i,a["url"])
+            if key in tried:continue
+            tried.add(key)
+            if not all(distinct(a,b) for b in taken):continue
+            p=article(a,title)
+            if p is None:continue
+            sections[i].append((a,p));taken.append(a)
+            print("APROVADO_ITEM",title,a["titulo"][:100],len(p.split()),flush=True)
+            return True
+        return False
+    def render():
+        spoken_sections=[];written_sections=[]
+        for i,title in enumerate(TITLES):
+            if i==7:
+                pars=[weather]; entries=[weather+"\nFonte: Open-Meteo — https://open-meteo.com/"]
+            else:
+                pars=[p for a,p in sections[i]]
+                entries=[p+"\nFonte: "+a["veiculo"]+" — "+a["url"] for a,p in sections[i]]
+            spoken_sections.append(title+"\n"+"\n\n".join(pars))
+            written_sections.append(f"{i+1}. {title}\n\n"+"\n\n".join(entries))
+        spoken="\n\n".join(spoken_sections)
+        written=f"RADAR DIÁRIO — {DAY}\nPelotas, Rio Grande do Sul\n\n"+"\n\n".join(written_sections)
+        return written,spoken
+    # Preservar cobertura de todas as editorias, mas permitir variação natural de comprimento.
+    # As fontes mais específicas são selecionadas antes das nacionais, para impedir repetição.
+    for i in (10,4,5,8,3,9,6,11,2,1,0):
+        need=DATA["secoes"][i]["quantidade"]
+        while len(sections[i])<need:
+            if not add_next(i):
+                raise RuntimeError(f"Editoria {TITLES[i]} reprovada: {len(sections[i])}/{need} noticias aprovadas")
+    written,spoken=render()
+    print("TAMANHO_PRIMEIRA_EDICAO",len(spoken.split()),len(spoken),flush=True)
+    # Se a edição for curta, acrescente reportagens novas e verificadas, nunca frases de enchimento.
+    for i in (3,5,9,0,2,1,4,6,8,10,11)*2:
+        if len(spoken.split())>=2250 and len(spoken)>=14500:break
+        if add_next(i):written,spoken=render()
+    # Se ultrapassar o limite, compacte as matérias mais longas por sentenças inteiras.
+    if len(spoken.split())>2600 or len(spoken)>23000:
+        items=sorted([(len(p.split()),i,j) for i,rows in enumerate(sections) for j,(a,p) in enumerate(rows)],reverse=True)
+        for n,i,j in items:
+            if len(spoken.split())<=2550 and len(spoken)<=23000:break
+            a,p=sections[i][j]
+            goal=max(55,n-min(50,max(15,len(spoken.split())-2500)))
+            q=compact(p,a,TITLES[i],goal)
+            if q!=p:
+                sections[i][j]=(a,q)
+                written,spoken=render()
     issues=edition_errors(written,spoken)
-    if issues:raise RuntimeError("AUDITORIA REPROVADA: "+"; ".join(issues))
+    if issues:raise RuntimeError("AUDITORIA REPROVADA: "+"; ".join(issues)+f" ({len(spoken.split())} palavras, {len(spoken)} caracteres)")
+    audit=[{"editoria":TITLES[i],"titulo":a["titulo"],"url":a["url"],"data":a["publicado"],"palavras":len(p.split()),"revisado":True} for i,rows in enumerate(sections) for a,p in rows]
     journal=written+"\n\nROTEIRO_AUDIO_INICIO\n"+spoken+"\nROTEIRO_AUDIO_FIM\n"
     (ROOT/f"Jornal_{DAY}.txt").write_text(journal,encoding="utf-8")
     Path("radar-audio/roteiro-atual.txt").write_text(f"DATA_DA_EDICAO={DAY}\n"+spoken+"\n",encoding="utf-8")
