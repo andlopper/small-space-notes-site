@@ -34,6 +34,12 @@ LOCAL=[
  ("A Hora do Sul","https://ahoradosul.com.br/",r"/conteudos/\d{4}/\d{2}/\d{2}/"),
  ("UFPel","https://ccs2.ufpel.edu.br/wp/",r"/wp/\d{4}/\d{2}/\d{2}/"),
  ("Arte-se","https://portalarte-se.com/",r"/[a-z0-9-]{15,}/?$"),
+ ("Prefeitura de Pelotas","https://www.pelotas.rs.gov.br/index.php/listar-noticias/2026",r"/noticia/[^/]+"),
+ ("CNN Brasil","https://www.cnnbrasil.com.br/economia/",r"/economia/.+"),
+ ("Exame","https://exame.com/inteligencia-artificial/",r"/inteligencia-artificial/[^/]+"),
+ ("Exame","https://exame.com/carreira/",r"/carreira/[^/]+"),
+ ("IT Forum","https://itforum.com.br/",r"/noticias/[^/]+"),
+ ("UOL Tilt","https://www.uol.com.br/tilt/",r"/tilt/.+/\d{4}/\d{2}/\d{2}/"),
 ]
 FEEDS=[
  ("Agência Brasil",EBC+"/feed/ultimasnoticias/feed.xml"),
@@ -55,6 +61,9 @@ FEEDS=[
  ("A Hora do Sul","https://ahoradosul.com.br/feed/"),
  ("UFPel","https://ccs2.ufpel.edu.br/wp/feed/"),
  ("Arte-se","https://portalarte-se.com/feed/"),
+ ("CNN Brasil","https://www.cnnbrasil.com.br/economia/feed/"),
+ ("Exame","https://exame.com/feed/"),
+ ("IT Forum","https://itforum.com.br/feed/"),
  ("ge","https://ge.globo.com/rss/ge/"),
  ("ge","https://ge.globo.com/rss/ge/futebol/times/internacional/"),
 ]
@@ -64,13 +73,13 @@ RULES=[
  (3,("governo","congresso","senado","camara","stf","lula","ministro","eleicoes","politica"),("agenciabrasil","g1.globo")),
  (3,("inflacao","juros","dolar","bolsa","economia","ibge","banco central","investimentos","mercado","pib","credito"),("agenciabrasil","g1.globo")),
  (4,("inteligencia artificial","chatgpt","openai","anthropic","google","microsoft","software","ciberseguranca","tecnologia"," ia "),("olhardigital","canaltech","tecnoblog")),
- (2,("mercado de trabalho","empregos","profissionais","demissoes","contratacoes","desenvolvedores","qualificacao","trabalho","carreira","programacao"),("olhardigital","canaltech","tecnoblog","agenciabrasil","g1.globo")),
+ (2,("mercado de trabalho","emprego","profissionais","demissoes","contratacoes","desenvolvedores","qualifica","trabalho","carreira","programacao","trabalhadores","talentos","tarefas","vagas"),("olhardigital","canaltech","tecnoblog","agenciabrasil","g1.globo","cnnbrasil","exame.com","itforum","uol.com.br")),
  (3,("pelotas","laranjal","ufpel","rio grande","cangucu","sao lourenco do sul","capao do leao","arroio grande"),("pelotas.","ahoradosul","ufpel")),
  (3,("saude","ciencia","pesquisa","estudo","vacina","anvisa","sus","doenca","cientistas","medicina"),("agenciabrasil","g1.globo","olhardigital","canaltech","ufpel")),
  (0,(),()),
  (2,("cultura","cinema","musica","teatro","espetaculo","exposicao","festival","show","concerto","literatura","recital"),("portalarte-se","pelotas.","ahoradosul","agenciabrasil","g1.globo")),
  (3,("internacional","colorado","inter","futebol","volei","esporte","campeonato","tenis","copa"),("ge.globo","agenciabrasil","ahoradosul")),
- (2,("inscricoes","prazo","edital","selecao","servico","atendimento","matricula","concurso","vacinacao","cadastro"),("pelotas.","ahoradosul","ufpel")),
+ (2,("inscricoes","prazo","edital","selecao","servico","atendimento","matricula","concurso","vacinacao","cadastro","horario","funcionamento","resultado","cronograma","licita","abertura","programa","recesso"),("pelotas.","ahoradosul","ufpel")),
  (1,("astronomia","espaco","planeta","descoberta","historia","arqueologia","cientistas","pesquisa","natureza","museu"),("olhardigital","canaltech","agenciabrasil","g1.globo")),
 ]
 # Fontes diretas primeiro. Não coletar redes sociais, comentários ou posts patrocinados.
@@ -157,7 +166,7 @@ def score(c,idx):
     if not count or not any(x in h for x in hosts):return -1
     hits=sum(1 for x in terms if x in t)
     if idx in (5,10) and not any(x in h for x in ("pelotas.","ahoradosul","ufpel")):return -1
-    if idx==4 and not any(x in t for x in ("tecnologia"," ti ","software","programacao","desenvolved","inteligencia artificial","empresa de tecnologia","digital","ciberseguranca")):return -1
+    if idx==4 and not any(x in t for x in ("tecnologia"," ti ","software","programacao","desenvolved","inteligencia artificial"," ia ","empresa de tecnologia","digital","ciberseguranca")):return -1
     if idx==4 and re.search(r"\b(vagas|oportunidades) (de emprego )?em\b",t) and "tecnologia" not in t:return -1
     if idx==8 and "sertanejo" in t:return -1
     if idx==9 and re.search(r"\binter\b|internacional|colorado",t):return 40+hits
@@ -184,21 +193,22 @@ def main():
     chosen=[]
     used=[]
     # Priorizar editorias específicas antes das genéricas, impedindo repetição.
-    for idx in (5,10,8,4,3,9,6,11,2,1,0):
+    for idx in (10,4,5,8,3,9,6,11,2,1,0):
         ranked[idx]=sorted((c for c in candidates if score(c,idx)>=0),key=lambda c:score(c,idx),reverse=True)[:35]
     urls={c["url"]:c for items in ranked.values() for c in items}
     print("CANDIDATOS",len(candidates),"PAGINAS_A_LER",len(urls),flush=True)
     with cf.ThreadPoolExecutor(max_workers=8) as pool:
         extracted={c["url"]:a for c,a in zip(urls.values(),pool.map(extract,urls.values())) if a}
     sections={}
-    for idx in (5,10,8,4,3,9,6,11,2,1,0):
+    for idx in (10,4,5,8,3,9,6,11,2,1,0):
         need=RULES[idx][0]
         actual=[]
         for c in ranked[idx]:
             a=extracted.get(c["url"])
             if not a or any(duplicate(a,b) for b in used):continue
             if idx in (5,10) and not any(t in norm(a["titulo"]+" "+a["texto"][:2000]) for t in RULES[5][1]):continue
-            actual.append(a);used.append(a)
+            actual.append(a)
+            if len(actual)<=need: used.append(a)
             if len(actual)>=need+2:break
         sections[idx]={"titulo":TITLES[idx],"quantidade":need,"noticias":actual}
         print("EDITORIA",TITLES[idx],"CANDIDATOS_VERIFICADOS",len(actual),"MINIMO",need,flush=True)
