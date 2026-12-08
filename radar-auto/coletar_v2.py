@@ -166,6 +166,10 @@ def score(c,idx):
     if not count or not any(x in h for x in hosts):return -1
     hits=sum(1 for x in terms if x in t)
     if idx in (5,10) and not any(x in h for x in ("pelotas.","ahoradosul","ufpel")):return -1
+    if idx==10:
+        civic=("prova de vida","censo","prevpel","edital","inscric","prazo","matricula","concurso","vacinacao","cadastro","atendimento","recesso","servico","funcionamento","licitac","cronograma")
+        if not any(x in t for x in civic):return -1
+        return 20+hits*4+8*sum(x in t for x in civic)+(10 if "pelotas." in h else 0)
     if idx==4 and not any(x in t for x in ("tecnologia"," ti ","software","programacao","desenvolved","inteligencia artificial"," ia ","empresa de tecnologia","digital","ciberseguranca")):return -1
     if idx==4 and re.search(r"\b(vagas|oportunidades) (de emprego )?em\b",t) and "tecnologia" not in t:return -1
     if idx==8 and "sertanejo" in t:return -1
@@ -209,7 +213,7 @@ def main():
             if idx in (5,10) and not any(t in norm(a["titulo"]+" "+a["texto"][:2000]) for t in RULES[5][1]):continue
             actual.append(a)
             if len(actual)<=need: used.append(a)
-            if len(actual)>=need+2:break
+            if len(actual)>=need+5:break
         sections[idx]={"titulo":TITLES[idx],"quantidade":need,"noticias":actual}
         print("EDITORIA",TITLES[idx],"CANDIDATOS_VERIFICADOS",len(actual),"MINIMO",need,flush=True)
     sections[7]={"titulo":TITLES[7],"quantidade":0,"noticias":[]}
