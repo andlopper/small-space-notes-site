@@ -1,2 +1,3 @@
 2026-12-08
-Recuperacao automatica: correcoes de revisao editorial e veredito.
+2026-12-08T17:19:32Z
+disparo automatico Radar
