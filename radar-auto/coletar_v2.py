@@ -23,6 +23,13 @@ ROOT.mkdir(parents=True,exist_ok=True)
 UA={"User-Agent":"RadarDiario/2.0 (+leitura pessoal de fontes jornalisticas publicas)"}
 EBC="https://agenciabrasil.ebc.com.br"
 LOCAL=[
+ ("Agência Brasil","https://agenciabrasil.ebc.com.br/ultimas",r"/(?:internacional|politica|economia|geral|justica|saude|esportes|cultura|meio-ambiente|educacao)/noticia/\d{4}-\d{2}/"),
+ ("Agência Brasil","https://agenciabrasil.ebc.com.br/internacional",r"/internacional/noticia/\d{4}-\d{2}/"),
+ ("Agência Brasil","https://agenciabrasil.ebc.com.br/politica",r"/politica/noticia/\d{4}-\d{2}/"),
+ ("Agência Brasil","https://agenciabrasil.ebc.com.br/economia",r"/economia/noticia/\d{4}-\d{2}/"),
+ ("Agência Brasil","https://agenciabrasil.ebc.com.br/esportes",r"/esportes/noticia/\d{4}-\d{2}/"),
+ ("Agência Brasil","https://agenciabrasil.ebc.com.br/saude",r"/saude/noticia/\d{4}-\d{2}/"),
+ ("Agência Brasil","https://agenciabrasil.ebc.com.br/cultura",r"/cultura/noticia/\d{4}-\d{2}/"),
  ("Prefeitura de Pelotas","https://www.pelotas.rs.gov.br/listar-noticias",r"/noticia/[^/]+"),
  ("A Hora do Sul","https://ahoradosul.com.br/",r"/conteudos/\d{4}/\d{2}/\d{2}/"),
  ("UFPel","https://ccs2.ufpel.edu.br/wp/",r"/wp/\d{4}/\d{2}/\d{2}/"),
@@ -113,7 +120,7 @@ def page_candidates(spec):
         for a in doc.find_all("a",href=True):
             u=urljoin(url,a["href"]).split("#")[0].split("?")[0]
             title=" ".join(a.stripped_strings).strip()
-            if host(u)!=host(url) or not re.search(pattern,urlsplit(u).path) or len(title)<20 or u in used: continue
+            if host(u).removeprefix("www.")!=host(url).removeprefix("www.") or not re.search(pattern,urlsplit(u).path) or len(title)<20 or u in used: continue
             used.add(u)
             out.append(dict(url=u,title=title,publisher=name,feed_date=None))
             if len(out)>=45:break
@@ -155,6 +162,9 @@ def score(c,idx):
     if idx==8 and "sertanejo" in t:return -1
     if idx==9 and re.search(r"\binter\b|internacional|colorado",t):return 40+hits
     if idx==8 and any(x in h for x in ("portalarte-se","pelotas.","ahoradosul")):return 20+hits if hits else -1
+    if idx in (0,1,2,6,8,9) and "agenciabrasil.ebc.com.br" in h:
+        section_path={0:"internacional",1:"politica",2:"economia",6:"saude",8:"cultura",9:"esportes"}[idx]
+        if "/"+section_path+"/noticia/" in c["url"]:return 15+hits*4
     return hits*4 if hits else -1
 
 def duplicate(a,b):
