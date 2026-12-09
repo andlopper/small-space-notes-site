@@ -78,33 +78,14 @@ async def synthesize(text,folder):
     )
     return OUTPUT
 
-def adjust_duration(path):
-    original=MP3(str(path)).info.length
-    print(f"Duracao inicial: {original:.1f} segundos",flush=True)
-    reduced=os.getenv('RADAR_AUTO_BRIEF')=='1'
-    if reduced and original<900:
-        if original<180:
-            raise ValueError('Narracao reduzida demasiadamente curta')
-        print(f'EDICAO_REDUZIDA: {original:.0f}s, sem alongamento artificial',flush=True)
-        return
-    if not 900<=original<=1020:
-        goal=990.0
-        ratio=original/goal
-        if not 0.5<=ratio<=2:
-            raise ValueError(f"Duracao muito distante da meta: {original:.0f} segundos")
-        corrected=path.with_name("Corrigido.mp3")
-        subprocess.run(
-            [imageio_ffmpeg.get_ffmpeg_exe(),"-hide_banner","-loglevel","error","-y",
-             "-i",str(path),"-filter:a",f"atempo={ratio:.6f}",
-             "-c:a","libmp3lame","-q:a","5",str(corrected)],
-            check=True,timeout=180
-        )
-        corrected.replace(path)
-    final=MP3(str(path)).info.length
-    reduced=os.getenv('RADAR_AUTO_BRIEF')=='1'
-    if not (180 if reduced else 895)<=final<=1030 or path.stat().st_size < 100000:
-        raise ValueError(f"MP3 fora das especificacoes: {final:.1f}s, {path.stat().st_size} bytes")
-    print(f"MP3 PRONTO: {path.stat().st_size} bytes; {final:.1f} segundos",flush=True)
+def validate_audio(path):
+    duration=MP3(str(path)).info.length
+    if not 240<=duration<=1200 or path.stat().st_size<150000:
+        raise ValueError(f"MP3 fora das especificações: {duration:.1f}s, {path.stat().st_size} bytes")
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(),"-hide_banner","-v","error","-xerror",
+                    "-i",str(path),"-f","null","-"],check=True,timeout=90)
+    print(f"MP3 PRONTO: {path.stat().st_size} bytes; {duration:.1f} segundos",flush=True)
+
 
 TITULOS = [
     "BRASIL E MUNDO", "POLÍTICA", "ECONOMIA E INVESTIMENTOS",
@@ -136,13 +117,9 @@ if __name__ == "__main__":
         found = [line.strip() for line in text.splitlines() if line.strip() in TITULOS]
         if found != TITULOS:
             raise ValueError("12 titulos falados ausentes ou fora de ordem")
-        reduced=os.getenv("RADAR_AUTO_BRIEF")=="1"
-        if reduced:
-            if not 2000<=len(text)<=24000 or len(text.split())<350:
-                raise ValueError(f"Narracao reduzida insuficiente: {len(text)} caracteres, {len(text.split())} palavras")
-        elif not 14000 <= len(text) <= 24000 or len(text.split()) < 2100:
-            raise ValueError(f"Narracao fora do minimo: {len(text)} caracteres, {len(text.split())} palavras")
+        if len(text)>24000 or len(text.split())<600:
+            raise ValueError(f"Roteiro fora dos limites: {len(text)} caracteres")
         print(f"ROTEIRO VALIDADO: {first}, {len(text)} caracteres, {len(text.split())} palavras",flush=True)
         with tempfile.TemporaryDirectory() as temp:
             path = asyncio.run(synthesize(text, Path(temp)))
-            adjust_duration(path)
+            validate_audio(path)

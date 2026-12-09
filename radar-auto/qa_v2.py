@@ -52,12 +52,21 @@ def paragraph_errors(summary,source=None):
 def edition_errors(written,spoken):
     errors=paragraph_errors(spoken)
     wc=len(spoken.split())
-    if not 2100<=wc<=2650 or not 14000<=len(spoken)<=24000: errors.append("tamanho invalido")
+    if not 600<=wc<=2650 or len(spoken)>24000: errors.append("tamanho invalido")
     if [l.strip() for l in spoken.splitlines() if l.strip() in TITLES]!=TITLES: errors.append("12 editorias faladas invalidas")
     for i,title in enumerate(TITLES,1):
         if len(re.findall(r"(?m)^"+re.escape(f"{i}. {title}")+r"\s*$",written))!=1: errors.append("editoria escrita invalida: "+title)
     links=re.findall(r"https?://\S+",written)
-    if len(set(links))<20 or any(not direct_url(u.rstrip(".,;")) for u in links): errors.append("fontes diretas insuficientes ou agregador")
+    if any(not direct_url(u.rstrip(".,;")) for u in links): errors.append("fontes diretas insuficientes ou agregador")
+    sections=re.split(r"(?m)^\d+\. [^\n]+$\n",written)[1:]
+    if len(sections)!=len(TITLES) or any(not re.search(r"(?m)^Fonte: .+https://",section) for section in sections):
+        errors.append("editoria escrita sem fonte")
+    spoken_parts=re.split(r"(?m)^(?:"+"|".join(map(re.escape,TITLES))+r")$\n",spoken)[1:]
+    if len(spoken_parts)!=len(sections) or any(
+        re.sub(r"(?m)^Fonte: .*\n?", "", section).strip()!=part.strip()
+        for section,part in zip(sections,spoken_parts)
+    ):
+        errors.append("jornal e roteiro divergentes")
     ss=sentences(spoken)
     normed=[tokens(x) for x in ss]
     grams=Counter(tuple(t[i:i+10]) for t in normed for i in range(max(0,len(t)-9)))

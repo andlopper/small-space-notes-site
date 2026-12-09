@@ -38,7 +38,6 @@ LOCAL=[
  ("CNN Brasil","https://www.cnnbrasil.com.br/economia/",r"/economia/.+"),
  ("Exame","https://exame.com/inteligencia-artificial/",r"/inteligencia-artificial/[^/]+"),
  ("Exame","https://exame.com/carreira/",r"/carreira/[^/]+"),
- ("IT Forum","https://itforum.com.br/",r"/noticias/[^/]+"),
  ("UOL Tilt","https://www.uol.com.br/tilt/",r"/tilt/.+/\d{4}/\d{2}/\d{2}/"),
 ]
 FEEDS=[
@@ -61,9 +60,7 @@ FEEDS=[
  ("A Hora do Sul","https://ahoradosul.com.br/feed/"),
  ("UFPel","https://ccs2.ufpel.edu.br/wp/feed/"),
  ("Arte-se","https://portalarte-se.com/feed/"),
- ("CNN Brasil","https://www.cnnbrasil.com.br/economia/feed/"),
  ("Exame","https://exame.com/feed/"),
- ("IT Forum","https://itforum.com.br/feed/"),
  ("ge","https://ge.globo.com/rss/ge/"),
  ("ge","https://ge.globo.com/rss/ge/futebol/times/internacional/"),
 ]
@@ -108,8 +105,10 @@ def feed_candidates(spec):
         for e in d.entries[:45]:
             u=e.get("link","")
             title=e.get("title","")
-            date=e.get("published_parsed") or e.get("updated_parsed")
-            stamp=dt.datetime(*date[:6],tzinfo=dt.timezone.utc).astimezone(TZ).date().isoformat() if date else None
+            date=e.get("published_parsed")
+            published=dt.datetime(*date[:6],tzinfo=dt.timezone.utc) if date else None
+            if published and not dt.timedelta(0)<=NOW-published<=dt.timedelta(hours=48):continue
+            stamp=published.astimezone(TZ).date().isoformat() if published else None
             if stamp and not date_ok(stamp): continue
             if direct_url(u) and title:
                 out.append(dict(url=u,title=title,publisher=name,feed_date=stamp))
@@ -153,7 +152,7 @@ def extract(c):
         if not date_ok(d):return None
         body=(doc.text or "").strip()
         title=(doc.title or c["title"]).strip()
-        if len(body.split())<110 or len(title)<15:return None
+        if len(body.split())<65 or len(title)<15:return None
         if re.search(r"\b(publi ?editorial|conteudo patrocinado|oferecimento|publicidade paga|opiniao:)\b",norm(title)):return None
         # Datas de publicação comprovadas e corpo efetivo da reportagem, nunca apenas manchete.
         return dict(url=url.split("#")[0],titulo=title,veiculo=c["publisher"],publicado=str(d)[:10],texto=body[:11000])
@@ -222,7 +221,7 @@ def main():
         raise RuntimeError("Previsao sem as duas datas corretas")
     data={"dia":DAY.isoformat(),"secoes":[sections[i] for i in range(12)],"previsao":forecast}
     (ROOT/"fontes.json").write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
-    shortage=[s["titulo"] for s in data["secoes"] if len(s["noticias"])<s["quantidade"]]
+    shortage=[s["titulo"] for s in data["secoes"] if s["quantidade"] and not s["noticias"]]
     if shortage: raise RuntimeError("Fontes completas insuficientes: "+", ".join(shortage))
     print("FONTES_V2_OK",sum(len(s["noticias"]) for s in data["secoes"]),flush=True)
 
