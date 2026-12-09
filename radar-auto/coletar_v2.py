@@ -3,13 +3,14 @@ import concurrent.futures as cf
 import datetime as dt
 import json
 import re
-import time
 from pathlib import Path
 from urllib.parse import urljoin,urlsplit
 from zoneinfo import ZoneInfo
 
 import feedparser
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 import trafilatura
 from bs4 import BeautifulSoup
 from qa_v2 import TITLES,norm,tokens,direct_url
@@ -81,13 +82,18 @@ RULES=[
 ]
 # Fontes diretas primeiro. Não coletar redes sociais, comentários ou posts patrocinados.
 def fetch(url,limit=4000000):
-    r=requests.get(url,headers=UA,timeout=(7,15),stream=True)
-    r.raise_for_status()
-    data=bytearray()
-    for chunk in r.iter_content(65536):
-        data.extend(chunk)
-        if len(data)>limit: raise ValueError("pagina muito grande")
-    return bytes(data),r.url
+    with requests.Session() as session:
+        retry=Retry(total=1,backoff_factor=0.5,status_forcelist=(500,502,503,504),
+                    respect_retry_after_header=False,raise_on_status=False)
+        session.mount("https://",HTTPAdapter(max_retries=retry))
+        with session.get(url,headers=UA,timeout=(7,15),stream=True) as response:
+            response.raise_for_status()
+            data=bytearray()
+            for chunk in response.iter_content(65536):
+                data.extend(chunk)
+                if len(data)>limit:
+                    raise ValueError("pagina muito grande")
+            return bytes(data),response.url
 
 def host(url):
     return (urlsplit(url).hostname or "").lower()
@@ -185,7 +191,42 @@ def duplicate(a,b):
     # Comparacao global, inclusive entre editorias.
     return bool(x and y and len(x&y)/min(len(x),len(y))>=.76)
 
+def previous_articles():
+    """Recupera links e títulos auditados de releases recentes do próprio Radar."""
+    repo="andlopper/small-space-notes-site"
+    previous=[]
+    for days in (1,2):
+        day=DAY-dt.timedelta(days=days)
+        release=f"https://api.github.com/repos/{repo}/releases/tags/radar-{day}"
+        try:
+            raw,_=fetch(release,200000)
+            assets=json.loads(raw).get("assets",[])
+            metadata=next((a["browser_download_url"] for a in assets if a["name"]=="metadata.json"),None)
+            expected=f"https://github.com/{repo}/releases/download/radar-{day}/metadata.json"
+            if metadata!=expected:
+                continue
+            raw,_=fetch(expected,100000)
+            record=json.loads(raw)
+            if record.get("date")==str(day):
+                previous.extend(a for a in record.get("reviewed_articles",[]) if "url" in a and "titulo" in a)
+        except requests.HTTPError as exc:
+            if exc.response.status_code!=404:
+                print("HISTORICO_EDICAO_INDISPONIVEL",day,exc.response.status_code,flush=True)
+        except (requests.RequestException, ValueError, KeyError) as exc:
+            print("HISTORICO_EDICAO_FALHA",day,type(exc).__name__,flush=True)
+    return previous
+
+def already_announced(article, history):
+    if any(article["url"]==old["url"] for old in history):
+        return True
+    if not any(duplicate(article,old) for old in history):
+        return False
+    update=r"\b(cancelad[oa]|adiad[oa]|remarcad[oa]|reagendad[oa]|suspens[oa]|novo local|nova data|novo prazo)\b"
+    return not re.search(update,norm(article["titulo"]))
+
 def main():
+    history=previous_articles()
+    events=json.loads(Path(__file__).with_name("eventos-anunciados.json").read_text(encoding="utf-8"))
     candidates=[]
     with cf.ThreadPoolExecutor(max_workers=8) as pool:
         for r in pool.map(feed_candidates,FEEDS):candidates.extend(r)
@@ -209,6 +250,8 @@ def main():
         for c in ranked[idx]:
             a=extracted.get(c["url"])
             if not a or any(duplicate(a,b) for b in used):continue
+            if already_announced(a,history) or (idx in (8,10) and already_announced(a,events)):
+                continue
             if idx in (5,10) and not any(t in norm(a["titulo"]+" "+a["texto"][:2000]) for t in RULES[5][1]):continue
             actual.append(a)
             if len(actual)<=need: used.append(a)
