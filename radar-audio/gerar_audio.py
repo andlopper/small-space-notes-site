@@ -5,10 +5,7 @@ import re
 import subprocess
 import tempfile
 import sys
-import os
 from pathlib import Path
-from datetime import datetime
-from zoneinfo import ZoneInfo
 
 import edge_tts
 import imageio_ffmpeg
@@ -62,8 +59,8 @@ async def generate_one(index, text, folder, total, semaphore):
 
 async def synthesize(text,folder):
     items=split_chunks(text)
-    if len(items)<10:
-        raise ValueError("Roteiro invalido: poucos trechos")
+    if not items:
+        raise ValueError("Roteiro vazio")
     semaphore=asyncio.Semaphore(3)
     tasks=[generate_one(i,item,folder,len(items),semaphore) for i,item in enumerate(items)]
     paths=await asyncio.gather(*tasks)
@@ -120,6 +117,7 @@ if __name__ == "__main__":
         if len(text)>24000 or len(text.split())<600:
             raise ValueError(f"Roteiro fora dos limites: {len(text)} caracteres")
         print(f"ROTEIRO VALIDADO: {first}, {len(text)} caracteres, {len(text.split())} palavras",flush=True)
+        narration="\n".join(line+"." if line in TITULOS else line for line in text.splitlines())
         with tempfile.TemporaryDirectory() as temp:
-            path = asyncio.run(synthesize(text, Path(temp)))
+            path = asyncio.run(synthesize(narration, Path(temp)))
             validate_audio(path)
