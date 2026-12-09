@@ -38,6 +38,14 @@ def paragraph_errors(summary,source=None):
     if not summary.rstrip().endswith((".","!","?")): e.append("texto truncado")
     ss=[" ".join(tokens(t)) for t in sentences(summary)]
     if len(ss)!=len(set(ss)): e.append("frase duplicada")
+    totals=re.search(
+        r"\b(\d+) milhoes de empregos\b.{0,100}?\b(\d+) milhoes\b.{0,45}?\beliminad[oa]s\b"
+        r".{0,70}?\bsaldo positivo de (\d+) milhoes\b",norm(summary),flags=re.DOTALL,
+    )
+    if totals:
+        created,eliminated,balance=map(int,totals.groups())
+        if created-eliminated!=balance:
+            e.append("saldo de empregos incompatível com os números narrados")
     if source is not None:
         extra=numeric(summary)-numeric(source)
         if extra: e.append("numeros ausentes na fonte: "+",".join(sorted(extra)))
@@ -82,6 +90,8 @@ def edition_errors(written,spoken):
     return errors
 
 def regression():
+    assert any("saldo de empregos" in error for error in paragraph_errors(
+        "A estimativa é de 19 milhões de empregos. Outras 18 milhões de vagas devem ser eliminadas, resultando em saldo positivo de 89 milhões de vagas."))
     for verdict in ("APROVADO"," APROVADO. ","- APROVADO","**APROVADO**","- **APROVADO**"):
         assert approved_verdict(verdict), verdict
     for verdict in ("REPROVADO: erro", "Não APROVADO", "REPROVADO. APROVADO", "APROVADO, exceto por um erro", ""):
