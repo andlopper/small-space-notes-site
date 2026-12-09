@@ -40,7 +40,7 @@ jobs:
             echo "EXISTS=false" >> "$GITHUB_OUTPUT"
           elif gh release view "radar-$DIA" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             mkdir -p /tmp/radar-existing
-            if gh release download "radar-$DIA" --repo "$GITHUB_REPOSITORY" -p metadata.json -D /tmp/radar-existing --clobber && python -c "import json; m=json.load(open('/tmp/radar-existing/metadata.json')); assert m['date']=='$DIA' and m['complete'] is True and m['quality_gate']=='radar-v2-approved'"; then
+            if gh release view "radar-$DIA" --repo "$GITHUB_REPOSITORY" --json assets --jq ".assets[].name" > /tmp/radar-existing/assets.txt && grep -Fxq "Jornal_$DIA.txt" /tmp/radar-existing/assets.txt && grep -Fxq "Radar_Diario_$DIA.mp3" /tmp/radar-existing/assets.txt && gh release download "radar-$DIA" --repo "$GITHUB_REPOSITORY" -p metadata.json -D /tmp/radar-existing --clobber && python -c "import json; m=json.load(open('/tmp/radar-existing/metadata.json')); assert m['date']=='$DIA' and m['complete'] is True and m['quality_gate']=='radar-v2-approved'"; then
               echo "EXISTS=true" >> "$GITHUB_OUTPUT"
             else
               echo "EXISTS=false" >> "$GITHUB_OUTPUT"
@@ -60,6 +60,7 @@ jobs:
           python radar-auto/qa_v2.py
           python -m pip install --disable-pip-version-check -q 'edge-tts==7.3.1' 'imageio-ffmpeg==0.6.0' 'mutagen==1.47.0' 'trafilatura==2.0.0' 'feedparser==6.0.11' 'requests==2.32.5' 'beautifulsoup4==4.13.4'
       - name: Coletar reportagens completas e clima
+        id: coleta
         if: steps.edicao.outputs.EXISTS != 'true'
         run: python -u radar-auto/coletar_v2.py
       - name: Cache Qwen 7B
@@ -102,12 +103,15 @@ jobs:
           docker logs radar-llm --tail 50
           exit 1
       - name: Redacao e revisao factual de cada reportagem
+        id: redacao
         if: steps.edicao.outputs.EXISTS != 'true'
         run: python -u radar-auto/escrever_v2.py
       - name: Narrar somente texto aprovado
+        id: audio
         if: steps.edicao.outputs.EXISTS != 'true'
         run: python -u radar-audio/gerar_audio.py
       - name: Validacao final de qualidade e integridade
+        id: validacao
         if: steps.edicao.outputs.EXISTS != 'true'
         run: |
           python -u radar-auto/finalizar_v2.py
@@ -124,6 +128,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
       - name: Publicar somente edicao aprovada
+        id: publicacao
         if: steps.edicao.outputs.EXISTS != 'true' && env.RADAR_QA != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -140,3 +145,27 @@ jobs:
         run: |
           docker logs radar-llm --tail 35 2>/dev/null || true
           echo "EDICAO REPROVADA: nenhum envio autorizado."
+      - name: Registrar estado editorial
+        if: always()
+        env:
+          EXISTE: ${{ steps.edicao.outputs.EXISTS }}
+          FONTES: ${{ steps.coleta.outcome }}
+          REDACAO: ${{ steps.redacao.outcome }}
+          AUDIO: ${{ steps.audio.outcome }}
+          VALIDACAO: ${{ steps.validacao.outcome }}
+          RELEASE: ${{ steps.publicacao.outcome }}
+        run: |
+          {
+            echo "### Radar Diário · ${DIA:-data não determinada}"
+            if [ "$EXISTE" = true ]; then
+              echo "Release aprovado existente. A entrega é confirmada no Gmail."
+            else
+              echo "| Etapa | Estado |"
+              echo "| --- | --- |"
+              echo "| Fontes | ${FONTES:-pendente} |"
+              echo "| Jornal e revisão | ${REDACAO:-pendente} |"
+              echo "| MP3 | ${AUDIO:-pendente} |"
+              echo "| Validação final | ${VALIDACAO:-pendente} |"
+              echo "| Release | ${RELEASE:-pendente} |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
