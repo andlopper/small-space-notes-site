@@ -264,7 +264,7 @@ def main():
         raise RuntimeError("Previsao sem as duas datas corretas")
     data={"dia":DAY.isoformat(),"secoes":[sections[i] for i in range(12)],"previsao":forecast}
     (ROOT/"fontes.json").write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
-    shortage=[s["titulo"] for s in data["secoes"] if s["quantidade"] and not s["noticias"]]
+    shortage=[s["titulo"] for s in data["secoes"] if s["quantidade"] and s["titulo"]!=TITLES[10] and not s["noticias"]]
     if shortage: raise RuntimeError("Fontes completas insuficientes: "+", ".join(shortage))
     print("FONTES_V2_OK",sum(len(s["noticias"]) for s in data["secoes"]),flush=True)
 

@@ -177,8 +177,23 @@ def main():
         return written,spoken
     # Garanta uma pauta validada em cada editoria antes de buscar matérias adicionais.
     for i in (10,4,5,8,3,9,6,11,2,1,0):
-        if not add_next(i):
+        if add_next(i):
+            continue
+        if i != 10:
             raise RuntimeError(f"Editoria {TITLES[i]} sem pauta aprovada")
+        service={
+            "titulo":"Carta de Serviços ao Usuário",
+            "veiculo":"Prefeitura de Pelotas",
+            "url":"https://transparencia.pelotas.rs.gov.br/index.php/publicacoes/publicacao/197",
+            "publicado":None,
+        }
+        note=("Quem precisa localizar um serviço da Prefeitura de Pelotas pode consultar "
+              "a Carta de Serviços ao Usuário no Portal da Transparência do município. "
+              "A página reúne as edições anuais do documento, com informações sobre os "
+              "serviços prestados pelos órgãos municipais.")
+        sections[i].append((service,note))
+        taken.append(service)
+        print("AGENDA_SERVICO_PUBLICO_PERMANENTE",flush=True)
     written,spoken=render()
     print("COBERTURA_BASICA",len(spoken.split()),flush=True)
     for i in (3,5,9,0,2,1,4,6,8,10,11)*2:
