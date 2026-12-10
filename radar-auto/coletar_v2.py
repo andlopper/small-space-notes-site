@@ -39,6 +39,8 @@ LOCAL=[
  ("CNN Brasil","https://www.cnnbrasil.com.br/economia/",r"/economia/.+"),
  ("Exame","https://exame.com/inteligencia-artificial/",r"/inteligencia-artificial/[^/]+"),
  ("Exame","https://exame.com/carreira/",r"/carreira/[^/]+"),
+ ("Canaltech","https://canaltech.com.br/mercado/",r"/mercado/[^/]+"),
+ ("G1","https://g1.globo.com/trabalho-e-carreira/",r"/trabalho-e-carreira/noticia/"),
  ("UOL Tilt","https://www.uol.com.br/tilt/",r"/tilt/.+/\d{4}/\d{2}/\d{2}/"),
 ]
 FEEDS=[
@@ -182,7 +184,7 @@ def score(c,idx):
     if idx==8 and any(x in h for x in ("portalarte-se","pelotas.","ahoradosul")):return 20+hits if hits else -1
     if idx in (0,1,2,6,8,9) and "agenciabrasil.ebc.com.br" in h:
         section_path={0:"internacional",1:"politica",2:"economia",6:"saude",8:"cultura",9:"esportes"}[idx]
-        if "/"+section_path+"/noticia/" in c["url"]:return 15+hits*4
+        if "/"+section_path+"/noticia/" in c["url"]:return 15+hits*4-(20 if idx==6 and "papai noel" in t else 0)
     return hits*4 if hits else -1
 
 def duplicate(a,b):
