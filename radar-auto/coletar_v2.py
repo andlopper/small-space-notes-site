@@ -35,6 +35,8 @@ LOCAL=[
  ("A Hora do Sul","https://ahoradosul.com.br/",r"/conteudos/\d{4}/\d{2}/\d{2}/"),
  ("UFPel","https://ccs2.ufpel.edu.br/wp/",r"/wp/\d{4}/\d{2}/\d{2}/"),
  ("Arte-se","https://portalarte-se.com/",r"/[a-z0-9-]{15,}/?$"),
+ ("Prefeitura de Porto Alegre","https://www.prefeitura.poa.br/smc",r"/[a-z0-9-]+/noticias/[^/]+"),
+ ("Secretaria da Cultura do RS","https://cultura.rs.gov.br/noticias",r"^/[a-z0-9-]{20,}/?$"),
  ("Prefeitura de Pelotas","https://www.pelotas.rs.gov.br/index.php/listar-noticias/2026",r"/noticia/[^/]+"),
  ("CNN Brasil","https://www.cnnbrasil.com.br/economia/",r"/economia/.+"),
  ("Exame","https://exame.com/inteligencia-artificial/",r"/inteligencia-artificial/[^/]+"),
@@ -77,9 +79,9 @@ RULES=[
  (3,("pelotas","laranjal","ufpel","rio grande","cangucu","sao lourenco do sul","capao do leao","arroio grande"),("pelotas.","ahoradosul","ufpel")),
  (3,("saude","ciencia","pesquisa","estudo","vacina","anvisa","sus","doenca","cientistas","medicina"),("agenciabrasil","g1.globo","olhardigital","canaltech","ufpel")),
  (0,(),()),
- (2,("cultura","cinema","musica","teatro","espetaculo","exposicao","festival","show","concerto","literatura","recital"),("portalarte-se","pelotas.","ahoradosul","agenciabrasil","g1.globo")),
+ (2,("cultura","cinema","musica","teatro","espetaculo","exposicao","festival","show","concerto","literatura","recital","rock","metal","programacao","feira","bazar","oficina"),("portalarte-se","pelotas.","ahoradosul","agenciabrasil","g1.globo","prefeitura.poa.br","cultura.rs.gov.br","ufpel")),
  (3,("internacional","colorado","inter","futebol","volei","esporte","campeonato","tenis","copa"),("ge.globo","agenciabrasil","ahoradosul")),
- (2,("inscricoes","prazo","edital","selecao","servico","atendimento","matricula","concurso","vacinacao","cadastro","horario","funcionamento","resultado","cronograma","licita","abertura","programa","recesso"),("pelotas.","ahoradosul","ufpel")),
+ (2,("inscricoes","prazo","edital","selecao","servico","atendimento","matricula","concurso","vacinacao","cadastro","horario","funcionamento","resultado","cronograma","licita","abertura","programa","recesso"),("pelotas.","ahoradosul","ufpel","prefeitura.poa.br","cultura.rs.gov.br")),
  (1,("astronomia","espaco","planeta","descoberta","historia","arqueologia","cientistas","pesquisa","natureza","museu"),("olhardigital","canaltech","agenciabrasil","g1.globo")),
 ]
 # Fontes diretas primeiro. Não coletar redes sociais, comentários ou posts patrocinados.
@@ -167,21 +169,38 @@ def extract(c):
     except Exception as e:
         return None
 
+def activity_location(url, title, body=""):
+    name=host(url).removeprefix("www.")
+    location=norm(title+" "+body[:2000])
+    if name.endswith(".pelotas.rs.gov.br") or name=="pelotas.rs.gov.br" or re.search(r"\b(pelotas|laranjal|ufpel)\b",location):
+        return 300
+    if re.search(r"\b(rio grande|cassino|cangucu|sao lourenco do sul|capao do leao|arroio grande|morro redondo|arroio do padre|pedro osorio|jaguarao|zona sul do rs)\b(?! do sul)",location):
+        return 250
+    if name=="prefeitura.poa.br" or re.search(r"\bporto alegre\b",location):
+        return 200
+    if name=="cultura.rs.gov.br" or re.search(r"\b(rio grande do sul|gaucho|gaucha|serra gaucha|rs)\b",location):
+        return 100
+    return 0
+
+def rock_priority(title):
+    return 15 if re.search(r"\b(rock|metal|hardcore|punk)\b",norm(title)) else 0
+
 def score(c,idx):
     count,terms,hosts=RULES[idx]
     h=host(c["url"]); t=" "+norm(c["title"])+" "
     if not count or not any(x in h for x in hosts):return -1
     hits=sum(1 for x in terms if x in t)
-    if idx in (5,10) and not any(x in h for x in ("pelotas.","ahoradosul","ufpel")):return -1
+    if idx==5 and not any(x in h for x in ("pelotas.","ahoradosul","ufpel")):return -1
     if idx==10:
         civic=("prova de vida","censo","prevpel","edital","inscric","prazo","matricula","concurso","vacinacao","cadastro","atendimento","recesso","servico","funcionamento","licitac","cronograma")
         if not any(x in t for x in civic):return -1
-        return 20+hits*4+8*sum(x in t for x in civic)+(10 if "pelotas." in h else 0)
+        return 20+hits*4+8*sum(x in t for x in civic)+activity_location(c["url"],c["title"])
     if idx==4 and not any(x in t for x in ("tecnologia"," ti ","software","programacao","desenvolved","inteligencia artificial"," ia ","empresa de tecnologia","digital","ciberseguranca")):return -1
     if idx==4 and re.search(r"\b(vagas|oportunidades) (de emprego )?em\b",t) and "tecnologia" not in t:return -1
-    if idx==8 and "sertanejo" in t:return -1
+    if idx==8:
+        if "sertanejo" in t or not hits:return -1
+        return hits*4+activity_location(c["url"],c["title"])+rock_priority(t)
     if idx==9 and re.search(r"\binter\b|internacional|colorado",t):return 40+hits
-    if idx==8 and any(x in h for x in ("portalarte-se","pelotas.","ahoradosul")):return 20+hits if hits else -1
     if idx in (0,1,2,6,8,9) and "agenciabrasil.ebc.com.br" in h:
         section_path={0:"internacional",1:"politica",2:"economia",6:"saude",8:"cultura",9:"esportes"}[idx]
         if "/"+section_path+"/noticia/" in c["url"]:return 15+hits*4-(20 if idx==6 and "papai noel" in t else 0)
@@ -249,12 +268,17 @@ def main():
     for idx in (10,4,5,8,3,9,6,11,2,1,0):
         need=RULES[idx][0]
         actual=[]
-        for c in ranked[idx]:
+        candidates_for_section=ranked[idx]
+        if idx in (8,10):
+            candidates_for_section=sorted(candidates_for_section,key=lambda c:activity_location(
+                c["url"],c["title"],extracted.get(c["url"],{}).get("texto","")),reverse=True)
+        for c in candidates_for_section:
             a=extracted.get(c["url"])
             if not a or any(duplicate(a,b) for b in used):continue
             if already_announced(a,history) or (idx in (8,10) and already_announced(a,events)):
                 continue
-            if idx in (5,10) and not any(t in norm(a["titulo"]+" "+a["texto"][:2000]) for t in RULES[5][1]):continue
+            if idx==5 and not any(t in norm(a["titulo"]+" "+a["texto"][:2000]) for t in RULES[5][1]):continue
+            if idx in (8,10) and not activity_location(a["url"],a["titulo"],a["texto"]):continue
             actual.append(a)
             if len(actual)<=need: used.append(a)
             if len(actual)>=need+5:break
