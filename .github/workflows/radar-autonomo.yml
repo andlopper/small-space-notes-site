@@ -159,7 +159,7 @@ jobs:
           {
             echo "### Radar Diário · ${DIA:-data não determinada}"
             if [ "$EXISTE" = true ]; then
-              echo "Release aprovado existente. A entrega é confirmada no Gmail."
+              echo "Release aprovado existente no GitHub. A entrega por e-mail deve ser verificada separadamente no Gmail."
             else
               echo "| Etapa | Estado |"
               echo "| --- | --- |"
