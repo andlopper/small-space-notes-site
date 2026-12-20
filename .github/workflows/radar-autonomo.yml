@@ -2,8 +2,8 @@ name: Radar Diario - gerar jornal e audio gratis
 
 on:
   schedule:
-    - cron: '11 8 * * *'
-    - cron: '15 9 * * *'
+    - cron: '11 3 * * *'
+    - cron: '15 4 * * *'
   workflow_dispatch:
   push:
     branches: [main]
