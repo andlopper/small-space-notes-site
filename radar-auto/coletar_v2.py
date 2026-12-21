@@ -260,6 +260,19 @@ def main():
     # Priorizar editorias específicas antes das genéricas, impedindo repetição.
     for idx in (10,4,5,8,3,9,6,11,2,1,0):
         ranked[idx]=sorted((c for c in candidates if score(c,idx)>=0),key=lambda c:score(c,idx),reverse=True)[:35]
+    # Segunda via para mercado de tecnologia: manchetes podem omitir o setor.
+    # A elegibilidade final exige os dois temas no texto efetivamente extraído.
+    tech_terms=("tecnologia","software","programacao","desenvolved","inteligencia artificial","ciberseguranca"," ti ","digital")
+    work_terms=("emprego","contratac","demiss","carreira","profission","trabalh","vagas","talentos","qualifica","salario","estagio")
+    def market_candidate(c):
+        h=host(c["url"])
+        t=" "+norm(c["title"])+" "
+        if not any(x in h for x in RULES[4][2]):return False
+        return any(x in t for x in work_terms) or (
+            any(x in h for x in ("olhardigital","canaltech","tecnoblog","itforum")) and any(x in t for x in tech_terms))
+    extra=sorted((c for c in candidates if market_candidate(c) and c not in ranked[4]),
+                 key=lambda c:sum(x in norm(c["title"]) for x in work_terms),reverse=True)[:45]
+    ranked[4].extend(extra)
     urls={c["url"]:c for items in ranked.values() for c in items}
     print("CANDIDATOS",len(candidates),"PAGINAS_A_LER",len(urls),flush=True)
     with cf.ThreadPoolExecutor(max_workers=8) as pool:
@@ -277,6 +290,9 @@ def main():
             if not a or any(duplicate(a,b) for b in used):continue
             if already_announced(a,history) or (idx in (8,10) and already_announced(a,events)):
                 continue
+            if idx==4:
+                market_text=" "+norm(a["titulo"]+" "+a["texto"][:4000])+" "
+                if not any(x in market_text for x in tech_terms) or not any(x in market_text for x in work_terms):continue
             if idx==5 and not any(t in norm(a["titulo"]+" "+a["texto"][:2000]) for t in RULES[5][1]):continue
             if idx in (8,10) and not activity_location(a["url"],a["titulo"],a["texto"]):continue
             actual.append(a)
