@@ -273,6 +273,10 @@ def main():
     extra=sorted((c for c in candidates if market_candidate(c) and c not in ranked[4]),
                  key=lambda c:sum(x in norm(c["title"]) for x in work_terms),reverse=True)[:45]
     ranked[4].extend(extra)
+    # Curiosidade: ampliar temas e fontes editoriais ja coletadas, sem relaxar a verificacao factual.
+    curiosity_terms=("animal","oceano","universo","lua","sol","fosse","especie","evolucao","inseto","floresta","vulcao","geologia","cerebro","memoria","invento","origem","misterio","recorde","antigo","arqueolog","cientific","experimento","fenomeno","biodiversidade","paleontolog","dinossauro","curiosidade")
+    curiosity_extra=sorted((c for c in candidates if c not in ranked[11] and any(t in norm(c["title"]) for t in curiosity_terms)),key=lambda c:sum(t in norm(c["title"]) for t in curiosity_terms),reverse=True)[:40]
+    ranked[11].extend(curiosity_extra)
     urls={c["url"]:c for items in ranked.values() for c in items}
     print("CANDIDATOS",len(candidates),"PAGINAS_A_LER",len(urls),flush=True)
     with cf.ThreadPoolExecutor(max_workers=8) as pool:
@@ -298,6 +302,15 @@ def main():
             actual.append(a)
             if len(actual)<=need: used.append(a)
             if len(actual)>=need+5:break
+        if idx==11 and not actual:
+            # Ultimo recurso: reportagem factual ja extraida, com tema interessante no corpo.
+            for a in extracted.values():
+                if any(duplicate(a,b) for b in used) or already_announced(a,history):continue
+                if not any(t in norm(a["titulo"]+" "+a["texto"][:4000]) for t in curiosity_terms+RULES[11][1]):continue
+                actual.append(a)
+                used.append(a)
+                print("CURIOSIDADE_FALLBACK",a["url"],flush=True)
+                break
         sections[idx]={"titulo":TITLES[idx],"quantidade":need,"noticias":actual}
         print("EDITORIA",TITLES[idx],"CANDIDATOS_VERIFICADOS",len(actual),"MINIMO",need,flush=True)
     sections[7]={"titulo":TITLES[7],"quantidade":0,"noticias":[]}
